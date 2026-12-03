@@ -1910,17 +1910,32 @@ fun ArtistProfileModal(
     val liveArtist = viewModel.activeArtistProfile ?: artist
     val activeTab = viewModel.artistProfileTab
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.ink)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 48.dp)
+    key(artist.id) {
+        val savedScroll = remember(artist.id) { viewModel.artistScrollPositions[artist.id] ?: (0 to 0) }
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = savedScroll.first,
+            initialFirstVisibleItemScrollOffset = savedScroll.second
+        )
+
+        LaunchedEffect(artist.id, listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { pos ->
+                    viewModel.artistScrollPositions[artist.id] = pos
+                }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.ink)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 48.dp)
+            ) {
             item(key = "artist_profile_top") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2285,6 +2300,7 @@ fun ArtistProfileModal(
                 )
             }
         }
+    }
     }
 }
 

@@ -260,10 +260,25 @@ class PicStarViewModel : ViewModel() {
     }
 
     // Detail Stack Navigation (Post <-> Creator Profile)
+    private data class ArtistProfileCacheState(
+        val detail: ArtistCard,
+        val activeTab: ArtistProfileTab = ArtistProfileTab.WORKS,
+        val workFilter: ArtistWorkFilter = ArtistWorkFilter.ALL,
+        val works: List<IllustItem> = emptyList(),
+        val likes: List<IllustItem> = emptyList(),
+        val likesNextUrl: String? = null,
+        val following: List<ArtistCard> = emptyList(),
+        val followingNextUrl: String? = null,
+        val myPixiv: List<ArtistCard> = emptyList(),
+        val followers: List<ArtistCard> = emptyList()
+    )
+
     private val relatedIllustsCache = mutableMapOf<Long, Pair<List<IllustItem>, String?>>()
     private val commentsCache = mutableMapOf<Long, Pair<List<IllustComment>, String?>>()
     private val ugoiraCache = mutableMapOf<Long, Pair<UgoiraMetadata, Map<String, ImageBitmap>>>()
+    private val artistProfileCache = mutableMapOf<Long, ArtistProfileCacheState>()
     val detailScrollPositions = mutableStateMapOf<Long, Pair<Int, Int>>()
+    val artistScrollPositions = mutableStateMapOf<Long, Pair<Int, Int>>()
     private var savedDetailStackBeforeSearch: List<DetailRoute>? = null
 
     fun openIllustDetail(item: IllustItem) {
@@ -311,8 +326,9 @@ class PicStarViewModel : ViewModel() {
     fun popDetail() {
         if (detailStack.isNotEmpty()) {
             val popped = detailStack.removeAt(detailStack.lastIndex)
-            if (popped is DetailRoute.Illust) {
-                detailScrollPositions.remove(popped.item.id)
+            when (popped) {
+                is DetailRoute.Illust -> detailScrollPositions.remove(popped.item.id)
+                is DetailRoute.Artist -> artistScrollPositions.remove(popped.artist.id)
             }
             when (val top = detailStack.lastOrNull()) {
                 is DetailRoute.Illust -> loadIllustDetailExtras(top.item)
@@ -512,7 +528,45 @@ class PicStarViewModel : ViewModel() {
         }
     }
 
+    private fun saveCurrentArtistToCache(artistId: Long) {
+        val current = activeArtistProfile?.takeIf { it.id == artistId } ?: return
+        artistProfileCache[artistId] = ArtistProfileCacheState(
+            detail = current,
+            activeTab = artistProfileTab,
+            workFilter = artistWorkFilter,
+            works = artistFullWorks.toList(),
+            likes = artistLikedIllusts.toList(),
+            likesNextUrl = artistLikedNextUrl,
+            following = artistFollowingUsers.toList(),
+            followingNextUrl = artistFollowingNextUrl,
+            myPixiv = artistMyPixivUsers.toList(),
+            followers = artistFollowersUsers.toList()
+        )
+    }
+
     private fun loadArtistProfileData(artist: ArtistCard) {
+        val cached = artistProfileCache[artist.id]
+        if (cached != null) {
+            activeArtistProfile = cached.detail
+            artistProfileTab = cached.activeTab
+            artistWorkFilter = cached.workFilter
+            artistFullWorks.clear()
+            artistFullWorks.addAll(cached.works)
+            artistLikedIllusts.clear()
+            artistLikedIllusts.addAll(cached.likes)
+            artistLikedNextUrl = cached.likesNextUrl
+            artistFollowingUsers.clear()
+            artistFollowingUsers.addAll(cached.following)
+            artistFollowingNextUrl = cached.followingNextUrl
+            artistMyPixivUsers.clear()
+            artistMyPixivUsers.addAll(cached.myPixiv)
+            artistFollowersUsers.clear()
+            artistFollowersUsers.addAll(cached.followers)
+            isLoadingArtistProfile = false
+            isLoadingArtistTab = false
+            return
+        }
+
         activeArtistProfile = artist
         artistProfileTab = ArtistProfileTab.WORKS
         artistWorkFilter = ArtistWorkFilter.ALL
@@ -532,13 +586,18 @@ class PicStarViewModel : ViewModel() {
         viewModelScope.launch {
             PixEzApiClient.fetchArtistDetail(token, artist.id)
                 .onSuccess { detail ->
-                    activeArtistProfile = detail.copy(recentIllusts = artistFullWorks.take(5))
+                    if (activeArtistProfile?.id == artist.id) {
+                        activeArtistProfile = detail.copy(recentIllusts = artistFullWorks.take(5))
+                    }
                 }
             PixEzApiClient.fetchArtistIllusts(token, artist.id, artistWorkFilter.apiType)
                 .onSuccess { works ->
-                    artistFullWorks.clear()
-                    artistFullWorks.addAll(works)
-                    activeArtistProfile = activeArtistProfile?.copy(recentIllusts = works.take(5))
+                    if (activeArtistProfile?.id == artist.id) {
+                        artistFullWorks.clear()
+                        artistFullWorks.addAll(works)
+                        activeArtistProfile = activeArtistProfile?.copy(recentIllusts = works.take(5))
+                        saveCurrentArtistToCache(artist.id)
+                    }
                 }
             isLoadingArtistProfile = false
         }
@@ -547,6 +606,7 @@ class PicStarViewModel : ViewModel() {
     fun selectArtistWorkFilter(filter: ArtistWorkFilter) {
         artistWorkFilter = filter
         val artistId = activeArtistProfile?.id ?: return
+        saveCurrentArtistToCache(artistId)
         val token = userSettings.pixivAccessToken
         if (token.isBlank()) return
 
@@ -559,8 +619,11 @@ class PicStarViewModel : ViewModel() {
                     } else {
                         works
                     }
-                    artistFullWorks.clear()
-                    artistFullWorks.addAll(filtered)
+                    if (activeArtistProfile?.id == artistId) {
+                        artistFullWorks.clear()
+                        artistFullWorks.addAll(filtered)
+                        saveCurrentArtistToCache(artistId)
+                    }
                 }
                 .onFailure {
                     showToast("Failed to load ${filter.label}: ${it.message}")
@@ -580,6 +643,7 @@ class PicStarViewModel : ViewModel() {
     fun selectArtistProfileTab(tab: ArtistProfileTab) {
         artistProfileTab = tab
         val artistId = activeArtistProfile?.id ?: return
+        saveCurrentArtistToCache(artistId)
         val token = userSettings.pixivAccessToken
         if (token.isBlank()) return
 
@@ -591,9 +655,12 @@ class PicStarViewModel : ViewModel() {
                     viewModelScope.launch {
                         PixEzApiClient.fetchUserBookmarks(token, artistId.toString())
                             .onSuccess { (likes, next) ->
-                                artistLikedIllusts.clear()
-                                artistLikedIllusts.addAll(likes)
-                                artistLikedNextUrl = next
+                                if (activeArtistProfile?.id == artistId) {
+                                    artistLikedIllusts.clear()
+                                    artistLikedIllusts.addAll(likes)
+                                    artistLikedNextUrl = next
+                                    saveCurrentArtistToCache(artistId)
+                                }
                             }
                         isLoadingArtistTab = false
                     }
@@ -605,9 +672,12 @@ class PicStarViewModel : ViewModel() {
                     viewModelScope.launch {
                         PixEzApiClient.fetchFollowedArtistsStream(token, artistId.toString())
                             .onSuccess { (users, next) ->
-                                artistFollowingUsers.clear()
-                                artistFollowingUsers.addAll(users)
-                                artistFollowingNextUrl = next
+                                if (activeArtistProfile?.id == artistId) {
+                                    artistFollowingUsers.clear()
+                                    artistFollowingUsers.addAll(users)
+                                    artistFollowingNextUrl = next
+                                    saveCurrentArtistToCache(artistId)
+                                }
                             }
                         isLoadingArtistTab = false
                     }
@@ -619,8 +689,11 @@ class PicStarViewModel : ViewModel() {
                     viewModelScope.launch {
                         PixEzApiClient.fetchArtistMyPixiv(token, artistId)
                             .onSuccess { (users, _) ->
-                                artistMyPixivUsers.clear()
-                                artistMyPixivUsers.addAll(users)
+                                if (activeArtistProfile?.id == artistId) {
+                                    artistMyPixivUsers.clear()
+                                    artistMyPixivUsers.addAll(users)
+                                    saveCurrentArtistToCache(artistId)
+                                }
                             }
                         isLoadingArtistTab = false
                     }
@@ -632,8 +705,11 @@ class PicStarViewModel : ViewModel() {
                     viewModelScope.launch {
                         PixEzApiClient.fetchArtistFollowers(token, artistId)
                             .onSuccess { (users, _) ->
-                                artistFollowersUsers.clear()
-                                artistFollowersUsers.addAll(users)
+                                if (activeArtistProfile?.id == artistId) {
+                                    artistFollowersUsers.clear()
+                                    artistFollowersUsers.addAll(users)
+                                    saveCurrentArtistToCache(artistId)
+                                }
                             }
                         isLoadingArtistTab = false
                     }
