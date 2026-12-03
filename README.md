@@ -69,6 +69,8 @@ The project delivers a modern, fluid browsing experience while preserving Pixiv'
 
 ## Tech Stack & Project Structure
 
+> For a detailed breakdown of PicStar's architecture and module internals, see [**`docs/README.md`**](docs/README.md).
+
 - **Language**: Kotlin (JVM 17)
 - **UI**: Jetpack Compose + Material 3 (`compileSdk = 35`, `minSdk = 26`)
 - **Networking & Media**: `HttpURLConnection` with Pixiv client headers (`Referer: https://app-api.pixiv.net/`, `X-Client-Time`, `X-Client-Hash`), direct bitmap decoding, and `ZipInputStream` for Ugoira frames.
