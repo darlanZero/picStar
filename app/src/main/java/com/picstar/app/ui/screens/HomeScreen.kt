@@ -168,6 +168,7 @@ private fun ForYouTabContent(viewModel: PicStarViewModel) {
                 highlights = viewModel.highlights,
                 isLoading = viewModel.isLoadingHighlights,
                 autoplay = viewModel.userSettings.autoplayCarousel,
+                onHighlightClick = { viewModel.openSpotlight(it) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 16.dp)
@@ -581,6 +582,7 @@ private fun HighlightsCarouselSection(
     highlights: List<HighlightCard>,
     isLoading: Boolean,
     autoplay: Boolean,
+    onHighlightClick: (HighlightCard) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalPicStarColors.current
@@ -625,7 +627,11 @@ private fun HighlightsCarouselSection(
             modifier = Modifier.fillMaxSize()
         ) { page ->
             val item = highlights[page]
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable { onHighlightClick(item) }
+            ) {
                 PximgNetworkImage(
                     imageUrl = item.imageUrl,
                     modifier = Modifier.fillMaxSize()

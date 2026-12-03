@@ -259,6 +259,22 @@ object PixEzApiClient {
         }
 
     /**
+     * Fetches a single illustration detail (`/v1/illust/detail`) by ID.
+     */
+    suspend fun fetchIllustDetail(
+        accessToken: String,
+        illustId: Long
+    ): Result<IllustItem> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val endpoint = "$APP_API_HOST/v1/illust/detail?filter=for_android&illust_id=$illustId"
+                val json = getJson(endpoint, accessToken)
+                val illustObj = json.getJSONObject("illust")
+                parseIllustArray(JSONArray().put(illustObj)).first()
+            }
+        }
+
+    /**
      * Fetches an artist's full profile details (`/v1/user/detail`), including bio, webpage, twitter, and counts.
      */
     suspend fun fetchArtistDetail(
@@ -516,25 +532,64 @@ object PixEzApiClient {
                 val arr = json.optJSONArray("comments") ?: JSONArray()
                 val list = mutableListOf<IllustComment>()
                 for (i in 0 until arr.length()) {
-                    val obj = arr.getJSONObject(i)
-                    val user = obj.optJSONObject("user")
-                    val profileUrls = user?.optJSONObject("profile_image_urls")
-                    list.add(
-                        IllustComment(
-                            id = obj.optLong("id", i.toLong()),
-                            userId = user?.optLong("id", 0L) ?: 0L,
-                            userName = user?.optString("name", "Pixiv User") ?: "Pixiv User",
-                            userAccount = "@${user?.optString("account", "user") ?: "user"}",
-                            userAvatarUrl = profileUrls?.optString("medium"),
-                            comment = obj.optString("comment", ""),
-                            dateFormatted = obj.optString("date", "").take(10)
-                        )
-                    )
+                    list.add(parseCommentObject(arr.getJSONObject(i), i.toLong()))
                 }
                 val next = json.optString("next_url").takeIf { it.isNotBlank() && it != "null" }
                 list to next
             }
         }
+
+    /**
+     * Posts a text/emoji comment or sticker (`stamp_id`) on an illustration (`/v1/illust/comment/add`).
+     */
+    suspend fun postIllustComment(
+        accessToken: String,
+        illustId: Long,
+        comment: String = "",
+        parentCommentId: Long? = null,
+        stampId: Int? = null
+    ): Result<IllustComment> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val form = buildMap<String, String> {
+                    put("illust_id", illustId.toString())
+                    if (stampId != null) {
+                        put("stamp_id", stampId.toString())
+                    } else {
+                        put("comment", comment)
+                    }
+                    if (parentCommentId != null && parentCommentId > 0L) {
+                        put("parent_comment_id", parentCommentId.toString())
+                    }
+                }
+                val json = postForm(
+                    urlStr = "$APP_API_HOST/v1/illust/comment/add",
+                    form = form,
+                    accessToken = accessToken
+                )
+                val commentObj = json.getJSONObject("comment")
+                parseCommentObject(commentObj, System.currentTimeMillis())
+            }
+        }
+
+    private fun parseCommentObject(obj: JSONObject, fallbackId: Long = 0L): IllustComment {
+        val user = obj.optJSONObject("user")
+        val profileUrls = user?.optJSONObject("profile_image_urls")
+        val stamp = obj.optJSONObject("stamp")
+        val stampId = stamp?.optInt("stamp_id", 0)?.takeIf { it > 0 }
+        val stampUrl = stamp?.optString("stamp_url")?.takeIf { it.isNotBlank() && it != "null" }
+        return IllustComment(
+            id = obj.optLong("id", fallbackId),
+            userId = user?.optLong("id", 0L) ?: 0L,
+            userName = user?.optString("name", "Pixiv User")?.takeIf { it.isNotBlank() } ?: "Pixiv User",
+            userAccount = "@${user?.optString("account", "user") ?: "user"}",
+            userAvatarUrl = profileUrls?.optString("medium"),
+            comment = obj.optString("comment", ""),
+            dateFormatted = obj.optString("date", "").take(10),
+            stampId = stampId,
+            stampUrl = stampUrl
+        )
+    }
 
     /**
      * Fetches users who bookmarked/liked a specific illustration (`/v1/illust/bookmark/users` or fallback).

@@ -121,8 +121,72 @@ data class IllustComment(
     val userAccount: String,
     val userAvatarUrl: String?,
     val comment: String,
-    val dateFormatted: String
+    val dateFormatted: String,
+    val stampId: Int? = null,
+    val stampUrl: String? = null
 )
+
+data class PixivEmojiItem(
+    val tag: String,
+    val id: Int
+) {
+    val url: String get() = "https://s.pximg.net/common/images/emoji/$id.png"
+}
+
+data class PixivStickerItem(
+    val id: Int
+) {
+    val url: String get() = "https://s.pximg.net/common/images/stamp/generated-stamps/${id}_s.jpg"
+}
+
+object PixivCommentCatalog {
+    val emojis: List<PixivEmojiItem> = listOf(
+        PixivEmojiItem("(normal)", 101),
+        PixivEmojiItem("(surprise)", 102),
+        PixivEmojiItem("(wink)", 103),
+        PixivEmojiItem("(happy)", 104),
+        PixivEmojiItem("(sad)", 105),
+        PixivEmojiItem("(angry)", 106),
+        PixivEmojiItem("(grin)", 107),
+        PixivEmojiItem("(sweat)", 108),
+        PixivEmojiItem("(normal2)", 201),
+        PixivEmojiItem("(shame2)", 202),
+        PixivEmojiItem("(love2)", 203),
+        PixivEmojiItem("(interesting2)", 204),
+        PixivEmojiItem("(complacent2)", 205),
+        PixivEmojiItem("(disappointed2)", 206),
+        PixivEmojiItem("(sad2)", 207),
+        PixivEmojiItem("(angry2)", 208),
+        PixivEmojiItem("(shocked2)", 209),
+        PixivEmojiItem("(tears2)", 210),
+        PixivEmojiItem("(embarrassed2)", 211),
+        PixivEmojiItem("(starry2)", 212),
+        PixivEmojiItem("(love_eyes2)", 213),
+        PixivEmojiItem("(normal3)", 301),
+        PixivEmojiItem("(surprise3)", 302),
+        PixivEmojiItem("(love3)", 303),
+        PixivEmojiItem("(shame3)", 304),
+        PixivEmojiItem("(sweat3)", 305),
+        PixivEmojiItem("(sad3)", 306),
+        PixivEmojiItem("(angry3)", 307),
+        PixivEmojiItem("(normal4)", 401),
+        PixivEmojiItem("(surprise4)", 402),
+        PixivEmojiItem("(love4)", 403),
+        PixivEmojiItem("(shame4)", 404),
+        PixivEmojiItem("(sweat4)", 405),
+        PixivEmojiItem("(sad4)", 406),
+        PixivEmojiItem("(angry4)", 407),
+        PixivEmojiItem("(heart)", 501),
+        PixivEmojiItem("(teardrop)", 502),
+        PixivEmojiItem("(star)", 503)
+    )
+
+    val emojiByTag: Map<String, PixivEmojiItem> = emojis.associateBy { it.tag }
+
+    val stickers: List<PixivStickerItem> = (
+        (301..310).toList() + (401..410).toList() + (201..210).toList()
+    ).map { PixivStickerItem(it) }
+}
 
 data class UgoiraFrame(
     val file: String,

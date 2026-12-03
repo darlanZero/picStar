@@ -52,8 +52,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
@@ -61,6 +63,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +89,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -102,7 +107,9 @@ import com.picstar.app.data.PicStarViewModel
 import com.picstar.app.model.ArtistCard
 import com.picstar.app.model.ArtistProfileTab
 import com.picstar.app.model.ArtistWorkFilter
+import com.picstar.app.model.HighlightCard
 import com.picstar.app.model.IllustItem
+import com.picstar.app.model.PixivCommentCatalog
 import com.picstar.app.model.SearchDateRange
 import com.picstar.app.model.SearchFilters
 import com.picstar.app.model.SearchLikeFilter
@@ -1301,6 +1308,13 @@ fun IllustrationDetailModal(
             }
 
             if (isCommentsExpanded) {
+                item(key = "comment_composer_${illust.id}") {
+                    CommentComposerCard(
+                        illustId = illust.id,
+                        viewModel = viewModel
+                    )
+                }
+
                 items(viewModel.illustComments, key = { "comment_${it.id}" }) { c ->
                     Row(
                         modifier = Modifier
@@ -1338,7 +1352,8 @@ fun IllustrationDetailModal(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = c.userName,
@@ -1346,19 +1361,46 @@ fun IllustrationDetailModal(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = c.dateFormatted,
-                                    color = colors.muted,
-                                    fontSize = 10.sp
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = c.dateFormatted,
+                                        color = colors.muted,
+                                        fontSize = 10.sp
+                                    )
+                                    Text(
+                                        text = "Reply",
+                                        color = colors.coral2,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable { viewModel.setReplyTarget(c) }
+                                    )
+                                }
+                            }
+                            if (c.comment.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                PixivCommentText(
+                                    commentText = c.comment,
+                                    textColor = colors.text.copy(alpha = 0.9f)
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = c.comment,
-                                color = colors.text.copy(alpha = 0.88f),
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
-                            )
+                            if (!c.stampUrl.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.panel2.copy(alpha = 0.4f))
+                                ) {
+                                    PximgNetworkImage(
+                                        imageUrl = c.stampUrl,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1580,6 +1622,272 @@ private fun buildLinkedDescription(text: String, linkColor: Color): AnnotatedStr
                 start = start,
                 end = end
             )
+        }
+    }
+}
+
+private val pixivEmojiTokenRegex = Regex("""\([a-zA-Z0-9_]+\)""")
+
+@Composable
+private fun PixivCommentText(
+    commentText: String,
+    textColor: Color
+) {
+    val parsed = remember(commentText) {
+        val inlineMap = mutableMapOf<String, InlineTextContent>()
+        val annotated = buildAnnotatedString {
+            var cursor = 0
+            for (match in pixivEmojiTokenRegex.findAll(commentText)) {
+                val token = match.value
+                val emoji = PixivCommentCatalog.emojiByTag[token]
+                if (emoji != null) {
+                    if (match.range.first > cursor) {
+                        append(commentText.substring(cursor, match.range.first))
+                    }
+                    appendInlineContent(token, token)
+                    if (!inlineMap.containsKey(token)) {
+                        inlineMap[token] = InlineTextContent(
+                            Placeholder(
+                                width = 20.sp,
+                                height = 20.sp,
+                                placeholderVerticalAlign = PlaceholderVerticalAlign.Center
+                            )
+                        ) {
+                            PximgNetworkImage(
+                                imageUrl = emoji.url,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    cursor = match.range.last + 1
+                }
+            }
+            if (cursor < commentText.length) {
+                append(commentText.substring(cursor))
+            }
+        }
+        annotated to inlineMap
+    }
+
+    Text(
+        text = parsed.first,
+        inlineContent = parsed.second,
+        color = textColor,
+        fontSize = 13.sp,
+        lineHeight = 19.sp
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CommentComposerCard(
+    illustId: Long,
+    viewModel: PicStarViewModel
+) {
+    val colors = LocalPicStarColors.current
+    var commentDraft by remember(illustId) { mutableStateOf("") }
+    var isPickerOpen by remember(illustId) { mutableStateOf(false) }
+    var pickerTab by remember { mutableStateOf(0) } // 0 = Emoji, 1 = Stickers
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.panel)
+            .border(1.dp, colors.line, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        viewModel.replyTargetComment?.let { target ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.panel2)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Replying to ${target.userName}",
+                    color = colors.coral2,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "✕",
+                    color = colors.muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { viewModel.setReplyTarget(null) }
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.ink.copy(alpha = 0.6f))
+                .border(1.dp, colors.line, RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            if (commentDraft.isEmpty()) {
+                Text(
+                    text = "Leave a comment...",
+                    color = colors.muted,
+                    fontSize = 12.sp
+                )
+            }
+            BasicTextField(
+                value = commentDraft,
+                onValueChange = { if (it.length <= 140) commentDraft = it },
+                textStyle = TextStyle(color = colors.text, fontSize = 12.sp),
+                cursorBrush = SolidColor(colors.coral),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isPickerOpen) colors.coral else colors.panel2)
+                    .border(1.dp, colors.line, RoundedCornerShape(10.dp))
+                    .clickable { isPickerOpen = !isPickerOpen }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = "☺ Emoji / Stickers",
+                    color = if (isPickerOpen) Color(0xFF071423) else colors.coral2,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "${commentDraft.length}/140",
+                    color = colors.muted,
+                    fontSize = 11.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (commentDraft.isNotBlank() && !viewModel.isPostingComment) colors.coral
+                            else colors.panel2
+                        )
+                        .clickable(enabled = commentDraft.isNotBlank() && !viewModel.isPostingComment) {
+                            viewModel.submitComment(illustId, commentDraft) {
+                                commentDraft = ""
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (viewModel.isPostingComment) "..." else "Send",
+                        color = if (commentDraft.isNotBlank()) Color(0xFF071423) else colors.muted,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (isPickerOpen) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(0 to "Emoji", 1 to "Stickers").forEach { (idx, label) ->
+                    val selected = pickerTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (selected) colors.coral else colors.panel2)
+                            .clickable { pickerTab = idx }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color(0xFF071423) else colors.muted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (pickerTab == 0) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    PixivCommentCatalog.emojis.forEach { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.panel2.copy(alpha = 0.5f))
+                                .clickable {
+                                    if (commentDraft.length + emoji.tag.length <= 140) {
+                                        commentDraft += emoji.tag
+                                    }
+                                }
+                                .padding(4.dp)
+                        ) {
+                            PximgNetworkImage(
+                                imageUrl = emoji.url,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    PixivCommentCatalog.stickers.forEach { sticker ->
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.panel2.copy(alpha = 0.6f))
+                                .border(1.dp, colors.line, RoundedCornerShape(10.dp))
+                                .clickable(enabled = !viewModel.isPostingComment) {
+                                    viewModel.submitStickerComment(illustId, sticker.id)
+                                }
+                                .padding(4.dp)
+                        ) {
+                            PximgNetworkImage(
+                                imageUrl = sticker.url,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2355,5 +2663,148 @@ fun FullscreenImageViewerModal(
                 }
             }
         }
+    }
+}
+
+private val spotlightArtworksRegex = Regex("""(?:pixiv\.net/(?:[a-z]{2}/)?artworks/|pixiv://illusts/)(\d+)""")
+private val spotlightUsersRegex = Regex("""(?:pixiv\.net/(?:[a-z]{2}/)?users/|pixiv://users/)(\d+)""")
+
+/**
+ * Fullscreen Pixivision Spotlight Article Viewer.
+ * Loads the Spotlight article inside an embedded WebView and intercepts clicks on
+ * Pixiv artworks or creator links so they open natively inside PicStar.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun SpotlightDetailModal(
+    highlight: HighlightCard,
+    viewModel: PicStarViewModel,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalPicStarColors.current
+    val uriHandler = LocalUriHandler.current
+    val articleUrl = highlight.articleUrl.orEmpty()
+    var isPageLoading by remember(articleUrl) { mutableStateOf(true) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.ink)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(colors.navy)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.panel)
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(text = "← Back", color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
+            ) {
+                Text(
+                    text = highlight.title,
+                    color = colors.text,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = highlight.kicker,
+                    color = colors.coral2,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (articleUrl.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.panel)
+                        .border(1.dp, colors.line, RoundedCornerShape(999.dp))
+                        .clickable { runCatching { uriHandler.openUri(articleUrl) } }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "↗ Browser",
+                        color = colors.coral2,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (isPageLoading) {
+            LinearProgressIndicator(
+                color = colors.coral,
+                trackColor = colors.panel,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.loadWithOverviewMode = true
+                    settings.useWideViewPort = true
+                    webViewClient = object : WebViewClient() {
+                        private fun handleUrl(urlStr: String?): Boolean {
+                            if (urlStr.isNullOrBlank()) return false
+                            spotlightArtworksRegex.find(urlStr)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { illustId ->
+                                viewModel.openIllustById(illustId)
+                                return true
+                            }
+                            spotlightUsersRegex.find(urlStr)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { userId ->
+                                viewModel.openArtistById(userId)
+                                return true
+                            }
+                            return false
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): Boolean = handleUrl(request?.url?.toString())
+
+                        @Deprecated("Deprecated in Java")
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = handleUrl(url)
+
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                            isPageLoading = true
+                        }
+
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            isPageLoading = false
+                        }
+                    }
+                    if (articleUrl.isNotBlank()) {
+                        loadUrl(articleUrl)
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
     }
 }

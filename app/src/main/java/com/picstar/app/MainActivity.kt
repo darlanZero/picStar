@@ -63,6 +63,7 @@ import com.picstar.app.ui.screens.PopularScreen
 import com.picstar.app.ui.screens.SearchFiltersModal
 import com.picstar.app.ui.screens.SearchOverlayModal
 import com.picstar.app.ui.screens.SettingsScreen
+import com.picstar.app.ui.screens.SpotlightDetailModal
 import com.picstar.app.ui.theme.LocalPicStarColors
 import com.picstar.app.ui.theme.PicStarTheme
 import kotlinx.coroutines.delay
@@ -114,7 +115,9 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
     }
 
     val activeDetail = viewModel.currentDetailRoute
-    val isShowingFullscreenDetail = activeDetail != null || viewModel.showAllArtistsModal
+    val isShowingFullscreenDetail = activeDetail != null ||
+        viewModel.showAllArtistsModal ||
+        viewModel.activeSpotlightHighlight != null
 
     // Handle system back button for modals/overlays when logged in
     val hasActiveOverlay = viewModel.isSearchFiltersModalOpen ||
@@ -122,6 +125,7 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
         viewModel.isBookmarkUsersModalOpen ||
         viewModel.fullscreenViewerState != null ||
         activeDetail != null ||
+        viewModel.activeSpotlightHighlight != null ||
         viewModel.showAllArtistsModal ||
         viewModel.isOAuthWebViewOpen ||
         viewModel.activeSearchFilterQuery != null
@@ -134,6 +138,7 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
             viewModel.isSearchOverlayOpen -> viewModel.isSearchOverlayOpen = false
             viewModel.isBookmarkUsersModalOpen -> viewModel.isBookmarkUsersModalOpen = false
             activeDetail != null -> viewModel.popDetail()
+            viewModel.activeSpotlightHighlight != null -> viewModel.closeSpotlight()
             viewModel.showAllArtistsModal -> viewModel.showAllArtistsModal = false
             viewModel.activeSearchFilterQuery != null -> viewModel.returnFromSearchOrRestoreDetail()
         }
@@ -258,6 +263,14 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
             AllArtistsModal(
                 viewModel = viewModel,
                 onDismiss = { viewModel.showAllArtistsModal = false }
+            )
+        }
+
+        viewModel.activeSpotlightHighlight?.let { spotlight ->
+            SpotlightDetailModal(
+                highlight = spotlight,
+                viewModel = viewModel,
+                onDismiss = { viewModel.closeSpotlight() }
             )
         }
 

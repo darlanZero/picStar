@@ -116,6 +116,10 @@ class PicStarViewModel : ViewModel() {
     var illustCommentsNextUrl by mutableStateOf<String?>(null)
     var isLoadingComments by mutableStateOf(false)
         private set
+    var isPostingComment by mutableStateOf(false)
+        private set
+    var replyTargetComment by mutableStateOf<IllustComment?>(null)
+        private set
 
     val relatedIllusts = mutableStateListOf<IllustItem>()
     var relatedIllustsNextUrl by mutableStateOf<String?>(null)
@@ -154,6 +158,10 @@ class PicStarViewModel : ViewModel() {
 
     // Fullscreen image viewer (item + pageIndex)
     var fullscreenViewerState by mutableStateOf<Pair<IllustItem, Int>?>(null)
+        private set
+
+    // Active Pixivision Spotlight modal
+    var activeSpotlightHighlight by mutableStateOf<HighlightCard?>(null)
         private set
 
     // Floating Search & Search Results Filters state
@@ -266,6 +274,38 @@ class PicStarViewModel : ViewModel() {
     fun openArtistProfile(artist: ArtistCard) {
         detailStack.add(DetailRoute.Artist(artist))
         loadArtistProfileData(artist)
+    }
+
+    fun openSpotlight(highlight: HighlightCard) {
+        if (highlight.articleUrl.isNullOrBlank()) {
+            showToast("Spotlight article URL unavailable")
+            return
+        }
+        activeSpotlightHighlight = highlight
+    }
+
+    fun closeSpotlight() {
+        activeSpotlightHighlight = null
+    }
+
+    fun openIllustById(illustId: Long) {
+        val token = userSettings.pixivAccessToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            PixEzApiClient.fetchIllustDetail(token, illustId)
+                .onSuccess { item -> openIllustDetail(item) }
+                .onFailure { showToast("Could not load illustration #$illustId") }
+        }
+    }
+
+    fun openArtistById(artistId: Long) {
+        val token = userSettings.pixivAccessToken
+        if (token.isBlank()) return
+        viewModelScope.launch {
+            PixEzApiClient.fetchArtistDetail(token, artistId)
+                .onSuccess { artist -> openArtistProfile(artist) }
+                .onFailure { showToast("Could not load creator #$artistId") }
+        }
     }
 
     fun popDetail() {
@@ -413,6 +453,62 @@ class PicStarViewModel : ViewModel() {
                     commentsCache[currentIllust.id] = illustComments.toList() to nextUrl
                 }
             isLoadingComments = false
+        }
+    }
+
+    fun setReplyTarget(comment: IllustComment?) {
+        replyTargetComment = comment
+    }
+
+    fun submitComment(illustId: Long, rawText: String, onPosted: () -> Unit = {}) {
+        val text = rawText.trim()
+        if (text.isBlank() || isPostingComment) return
+        val token = userSettings.pixivAccessToken
+        if (token.isBlank()) return
+
+        val parentId = replyTargetComment?.id
+        isPostingComment = true
+        viewModelScope.launch {
+            PixEzApiClient.postIllustComment(
+                accessToken = token,
+                illustId = illustId,
+                comment = text,
+                parentCommentId = parentId
+            ).onSuccess { newComment ->
+                illustComments.add(0, newComment)
+                commentsCache[illustId] = illustComments.toList() to illustCommentsNextUrl
+                replyTargetComment = null
+                onPosted()
+                showToast("Comment posted")
+            }.onFailure { err ->
+                showToast("Failed to post comment: ${err.message}")
+            }
+            isPostingComment = false
+        }
+    }
+
+    fun submitStickerComment(illustId: Long, stampId: Int) {
+        if (isPostingComment) return
+        val token = userSettings.pixivAccessToken
+        if (token.isBlank()) return
+
+        val parentId = replyTargetComment?.id
+        isPostingComment = true
+        viewModelScope.launch {
+            PixEzApiClient.postIllustComment(
+                accessToken = token,
+                illustId = illustId,
+                parentCommentId = parentId,
+                stampId = stampId
+            ).onSuccess { newComment ->
+                illustComments.add(0, newComment)
+                commentsCache[illustId] = illustComments.toList() to illustCommentsNextUrl
+                replyTargetComment = null
+                showToast("Sticker sent")
+            }.onFailure { err ->
+                showToast("Failed to send sticker: ${err.message}")
+            }
+            isPostingComment = false
         }
     }
 
