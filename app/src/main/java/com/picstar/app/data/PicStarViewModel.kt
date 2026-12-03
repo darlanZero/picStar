@@ -252,6 +252,12 @@ class PicStarViewModel : ViewModel() {
     }
 
     // Detail Stack Navigation (Post <-> Creator Profile)
+    private val relatedIllustsCache = mutableMapOf<Long, Pair<List<IllustItem>, String?>>()
+    private val commentsCache = mutableMapOf<Long, Pair<List<IllustComment>, String?>>()
+    private val ugoiraCache = mutableMapOf<Long, Pair<UgoiraMetadata, Map<String, ImageBitmap>>>()
+    val detailScrollPositions = mutableStateMapOf<Long, Pair<Int, Int>>()
+    private var savedDetailStackBeforeSearch: List<DetailRoute>? = null
+
     fun openIllustDetail(item: IllustItem) {
         detailStack.add(DetailRoute.Illust(item))
         loadIllustDetailExtras(item)
@@ -264,7 +270,10 @@ class PicStarViewModel : ViewModel() {
 
     fun popDetail() {
         if (detailStack.isNotEmpty()) {
-            detailStack.removeAt(detailStack.lastIndex)
+            val popped = detailStack.removeAt(detailStack.lastIndex)
+            if (popped is DetailRoute.Illust) {
+                detailScrollPositions.remove(popped.item.id)
+            }
             when (val top = detailStack.lastOrNull()) {
                 is DetailRoute.Illust -> loadIllustDetailExtras(top.item)
                 is DetailRoute.Artist -> loadArtistProfileData(top.artist)
@@ -277,52 +286,80 @@ class PicStarViewModel : ViewModel() {
         val token = userSettings.pixivAccessToken
         if (token.isBlank()) return
 
-        illustComments.clear()
-        illustCommentsNextUrl = null
-        isLoadingComments = true
-
-        relatedIllusts.clear()
-        relatedIllustsNextUrl = null
-        isLoadingRelatedIllusts = true
-
-        ugoiraMetadata = null
-        ugoiraFramesMap.clear()
-        isLoadingUgoira = item.type == "ugoira"
-
-        viewModelScope.launch {
-            PixEzApiClient.fetchIllustComments(token, item.id)
-                .onSuccess { (comments, next) ->
-                    illustComments.clear()
-                    illustComments.addAll(comments)
-                    illustCommentsNextUrl = next
-                }
+        val cachedComments = commentsCache[item.id]
+        if (cachedComments != null) {
+            illustComments.clear()
+            illustComments.addAll(cachedComments.first)
+            illustCommentsNextUrl = cachedComments.second
             isLoadingComments = false
+        } else {
+            illustComments.clear()
+            illustCommentsNextUrl = null
+            isLoadingComments = true
+            viewModelScope.launch {
+                PixEzApiClient.fetchIllustComments(token, item.id)
+                    .onSuccess { (comments, next) ->
+                        illustComments.clear()
+                        illustComments.addAll(comments)
+                        illustCommentsNextUrl = next
+                        commentsCache[item.id] = comments.toList() to next
+                    }
+                isLoadingComments = false
+            }
         }
 
-        viewModelScope.launch {
-            PixEzApiClient.fetchRelatedIllusts(token, item.id)
-                .onSuccess { (related, next) ->
-                    relatedIllusts.clear()
-                    relatedIllusts.addAll(related)
-                    relatedIllustsNextUrl = next
-                }
+        val cachedRelated = relatedIllustsCache[item.id]
+        if (cachedRelated != null) {
+            relatedIllusts.clear()
+            relatedIllusts.addAll(cachedRelated.first)
+            relatedIllustsNextUrl = cachedRelated.second
             isLoadingRelatedIllusts = false
+        } else {
+            relatedIllusts.clear()
+            relatedIllustsNextUrl = null
+            isLoadingRelatedIllusts = true
+            viewModelScope.launch {
+                PixEzApiClient.fetchRelatedIllusts(token, item.id)
+                    .onSuccess { (related, next) ->
+                        relatedIllusts.clear()
+                        relatedIllusts.addAll(related)
+                        relatedIllustsNextUrl = next
+                        relatedIllustsCache[item.id] = related.toList() to next
+                    }
+                isLoadingRelatedIllusts = false
+            }
         }
 
         if (item.type == "ugoira") {
-            viewModelScope.launch {
-                PixEzApiClient.fetchUgoiraMetadata(token, item.id)
-                    .onSuccess { meta ->
-                        ugoiraMetadata = meta
-                        val frames = PixEzApiClient.downloadAndDecodeUgoiraFrames(
-                            meta.zipUrl,
-                            userSettings.imageHostProxy
-                        )
-                        ugoiraFramesMap.clear()
-                        ugoiraFramesMap.putAll(frames)
-                    }
+            val cachedUgoira = ugoiraCache[item.id]
+            if (cachedUgoira != null) {
+                ugoiraMetadata = cachedUgoira.first
+                ugoiraFramesMap.clear()
+                ugoiraFramesMap.putAll(cachedUgoira.second)
                 isLoadingUgoira = false
+            } else {
+                ugoiraMetadata = null
+                ugoiraFramesMap.clear()
+                isLoadingUgoira = true
+                viewModelScope.launch {
+                    PixEzApiClient.fetchUgoiraMetadata(token, item.id)
+                        .onSuccess { meta ->
+                            ugoiraMetadata = meta
+                            val frames = PixEzApiClient.downloadAndDecodeUgoiraFrames(
+                                meta.zipUrl,
+                                userSettings.imageHostProxy
+                            )
+                            ugoiraFramesMap.clear()
+                            ugoiraFramesMap.putAll(frames)
+                            ugoiraCache[item.id] = meta to frames
+                        }
+                    isLoadingUgoira = false
+                }
             }
+        } else {
+            ugoiraMetadata = null
+            ugoiraFramesMap.clear()
+            isLoadingUgoira = false
         }
     }
 
@@ -355,6 +392,7 @@ class PicStarViewModel : ViewModel() {
                     val existing = relatedIllusts.map { it.id }.toSet()
                     relatedIllusts.addAll(more.filter { it.id !in existing })
                     relatedIllustsNextUrl = nextUrl
+                    relatedIllustsCache[currentIllust.id] = relatedIllusts.toList() to nextUrl
                 }
             isLoadingRelatedIllusts = false
         }
@@ -372,6 +410,7 @@ class PicStarViewModel : ViewModel() {
                 .onSuccess { (more, nextUrl) ->
                     illustComments.addAll(more)
                     illustCommentsNextUrl = nextUrl
+                    commentsCache[currentIllust.id] = illustComments.toList() to nextUrl
                 }
             isLoadingComments = false
         }
@@ -1016,11 +1055,46 @@ class PicStarViewModel : ViewModel() {
         }
     }
 
-    fun executeSearch(query: String) {
+    fun openTagSearchFromDetail(tagName: String) {
+        if (detailStack.isNotEmpty()) {
+            savedDetailStackBeforeSearch = detailStack.toList()
+            detailStack.clear()
+        }
+        executeSearch(tagName, fromDetailTag = true)
+    }
+
+    fun returnFromSearchOrRestoreDetail(): Boolean {
+        val saved = savedDetailStackBeforeSearch
+        if (saved != null && saved.isNotEmpty()) {
+            savedDetailStackBeforeSearch = null
+            activeSearchFilterQuery = null
+            searchResultsIllusts.clear()
+            searchResultsNextUrl = null
+            detailStack.clear()
+            detailStack.addAll(saved)
+            when (val top = detailStack.lastOrNull()) {
+                is DetailRoute.Illust -> loadIllustDetailExtras(top.item)
+                is DetailRoute.Artist -> loadArtistProfileData(top.artist)
+                null -> Unit
+            }
+            return true
+        }
+        if (activeSearchFilterQuery != null) {
+            clearActiveSearchFilter()
+            return true
+        }
+        return false
+    }
+
+    fun executeSearch(query: String, fromDetailTag: Boolean = false) {
         val clean = query.trim()
         if (clean.isBlank()) return
         val token = userSettings.pixivAccessToken
         if (token.isBlank()) return
+
+        if (!fromDetailTag) {
+            savedDetailStackBeforeSearch = null
+        }
 
         recentSearches.remove(clean)
         recentSearches.add(0, clean)
@@ -1083,6 +1157,7 @@ class PicStarViewModel : ViewModel() {
     }
 
     fun clearActiveSearchFilter() {
+        savedDetailStackBeforeSearch = null
         activeSearchFilterQuery = null
         searchResultsIllusts.clear()
         searchResultsNextUrl = null

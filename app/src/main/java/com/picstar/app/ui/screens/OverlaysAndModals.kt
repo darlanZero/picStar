@@ -6,6 +6,16 @@ import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -44,19 +55,27 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -65,10 +84,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -875,57 +900,72 @@ fun IllustrationDetailModal(
             isFollowed = illust.isArtistFollowed
         )
     val relatedPaired = viewModel.relatedIllusts.chunked(2)
-    var isCommentsExpanded by remember(illust.id) { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.ink)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 48.dp)
+    key(illust.id) {
+        var isCommentsExpanded by remember(illust.id) { mutableStateOf(false) }
+        val savedScroll = remember(illust.id) { viewModel.detailScrollPositions[illust.id] ?: (0 to 0) }
+        val listState = rememberLazyListState(
+            initialFirstVisibleItemIndex = savedScroll.first,
+            initialFirstVisibleItemScrollOffset = savedScroll.second
+        )
+
+        LaunchedEffect(illust.id, listState) {
+            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                .collect { pos ->
+                    viewModel.detailScrollPositions[illust.id] = pos
+                }
+        }
+
+        val pages = remember(illust.id) {
+            if (illust.metaPageUrls.isNotEmpty()) {
+                illust.metaPageUrls
+            } else {
+                listOfNotNull(illust.imageUrlLarge ?: illust.imageUrlMedium)
+            }
+        }
+        val isMultiImage = illust.type != "ugoira" && pages.size > 1
+        val imageItemCount = if (illust.type == "ugoira") 1 else pages.size
+        val hasReachedTitle by remember(illust.id, imageItemCount, isMultiImage) {
+            derivedStateOf {
+                !isMultiImage ||
+                    listState.layoutInfo.visibleItemsInfo.any { it.key == "detail_meta_${illust.id}" } ||
+                    listState.firstVisibleItemIndex >= 1 + imageItemCount
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.ink)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            // Top bar
-            item(key = "detail_topbar") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 84.dp)
+            ) {
+                // Top bar (Back button only — Bookmark lives inline with title or floats on multi-image posts)
+                item(key = "detail_topbar") {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.panel)
-                            .clickable { onDismiss() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = "← Back", color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (illust.isBookmarked) colors.coral else colors.panel
-                            )
-                            .clickable { viewModel.toggleBookmark(illust.id) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = if (illust.isBookmarked) "♥ Bookmarked" else "♡ Bookmark",
-                            color = if (illust.isBookmarked) Color(0xFF071423) else colors.text,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.panel)
+                                .clickable { onDismiss() }
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text(text = "← Back", color = colors.text, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
-            }
 
             // Full Artwork Image(s) or Ugoira Animation
             if (illust.type == "ugoira") {
@@ -970,12 +1010,6 @@ fun IllustrationDetailModal(
                     }
                 }
             } else {
-                val pages = if (illust.metaPageUrls.isNotEmpty()) {
-                    illust.metaPageUrls
-                } else {
-                    listOfNotNull(illust.imageUrlLarge ?: illust.imageUrlMedium)
-                }
-
                 items(pages.size, key = { idx -> "detail_page_${illust.id}_$idx" }) { pageIdx ->
                     Box(
                         modifier = Modifier
@@ -1005,13 +1039,30 @@ fun IllustrationDetailModal(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 18.dp)
                 ) {
-                    Text(
-                        text = illust.title,
-                        color = colors.text,
-                        fontSize = 26.sp,
-                        fontFamily = FontFamily.Serif,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = illust.title,
+                            color = colors.text,
+                            fontSize = 26.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AnimatedVisibility(
+                            visible = hasReachedTitle,
+                            enter = fadeIn(tween(260)) + scaleIn(initialScale = 0.6f, animationSpec = tween(260)),
+                            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.6f, animationSpec = tween(180))
+                        ) {
+                            PulsingHeartBookmarkButton(
+                                isBookmarked = illust.isBookmarked,
+                                onClick = { viewModel.toggleBookmark(illust.id) }
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1058,8 +1109,11 @@ fun IllustrationDetailModal(
                                 letterSpacing = 1.3.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
+                            val linkedCaption = remember(illust.caption, colors.coral2) {
+                                buildLinkedDescription(illust.caption, colors.coral2)
+                            }
                             Text(
-                                text = illust.caption,
+                                text = linkedCaption,
                                 color = colors.text.copy(alpha = 0.9f),
                                 fontSize = 13.sp,
                                 lineHeight = 19.sp
@@ -1079,8 +1133,7 @@ fun IllustrationDetailModal(
                                     .background(colors.panel)
                                     .border(1.dp, colors.line, RoundedCornerShape(999.dp))
                                     .clickable {
-                                        viewModel.detailStack.clear()
-                                        viewModel.executeSearch(tag.name)
+                                        viewModel.openTagSearchFromDetail(tag.name)
                                     }
                                     .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
@@ -1408,6 +1461,125 @@ fun IllustrationDetailModal(
                     }
                 }
             }
+        }
+
+            // Floating Bookmark button for multi-image posts while scrolling images above the title
+            AnimatedVisibility(
+                visible = !hasReachedTitle,
+                enter = fadeIn(tween(240)) + scaleIn(initialScale = 0.75f, animationSpec = tween(240)),
+                exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.75f, animationSpec = tween(200)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 18.dp, bottom = 22.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .shadow(14.dp, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (illust.isBookmarked) colors.coral else colors.panel2)
+                        .border(
+                            width = 1.dp,
+                            color = if (illust.isBookmarked) colors.coral else colors.coral.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                        .clickable { viewModel.toggleBookmark(illust.id) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (illust.isBookmarked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = if (illust.isBookmarked) "Bookmarked" else "Bookmark",
+                        tint = if (illust.isBookmarked) Color(0xFF071423) else colors.coral2,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = if (illust.isBookmarked) "Bookmarked" else "Bookmark",
+                        color = if (illust.isBookmarked) Color(0xFF071423) else colors.text,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulsingHeartBookmarkButton(
+    isBookmarked: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalPicStarColors.current
+    val infiniteTransition = rememberInfiniteTransition(label = "bookmark_pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.16f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "heart_scale"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .background(if (isBookmarked) colors.coral.copy(alpha = 0.16f) else colors.panel)
+            .border(
+                width = 1.dp,
+                color = if (isBookmarked) colors.coral else colors.line,
+                shape = CircleShape
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (isBookmarked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription = if (isBookmarked) "Bookmarked" else "Bookmark",
+            tint = if (isBookmarked) colors.coral else colors.coral2,
+            modifier = Modifier
+                .size(22.dp)
+                .graphicsLayer(
+                    scaleX = pulseScale,
+                    scaleY = pulseScale
+                )
+        )
+    }
+}
+
+private val descriptionUrlRegex = Regex(
+    """(?:https?://[^\s<>"'()]+|(?:[a-zA-Z0-9-]+\.)+(?:com|net|org|jp|cc|io|me|adult|co|tv|gg|to|info|biz|art|moe|xyz)(?:/[^\s<>"'()]*)?)""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun buildLinkedDescription(text: String, linkColor: Color): AnnotatedString {
+    return buildAnnotatedString {
+        append(text)
+        descriptionUrlRegex.findAll(text).forEach { match ->
+            val raw = match.value.trimEnd('.', ',', ';', '!', '?')
+            val url = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                raw
+            } else {
+                "https://$raw"
+            }
+            val start = match.range.first
+            val end = start + raw.length
+            addLink(
+                url = LinkAnnotation.Url(
+                    url = url,
+                    styles = TextLinkStyles(
+                        style = SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
+                ),
+                start = start,
+                end = end
+            )
         }
     }
 }

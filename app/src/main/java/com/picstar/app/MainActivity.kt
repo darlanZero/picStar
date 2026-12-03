@@ -123,7 +123,8 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
         viewModel.fullscreenViewerState != null ||
         activeDetail != null ||
         viewModel.showAllArtistsModal ||
-        viewModel.isOAuthWebViewOpen
+        viewModel.isOAuthWebViewOpen ||
+        viewModel.activeSearchFilterQuery != null
 
     BackHandler(enabled = hasActiveOverlay) {
         when {
@@ -134,6 +135,7 @@ fun PicStarAppShell(viewModel: PicStarViewModel) {
             viewModel.isBookmarkUsersModalOpen -> viewModel.isBookmarkUsersModalOpen = false
             activeDetail != null -> viewModel.popDetail()
             viewModel.showAllArtistsModal -> viewModel.showAllArtistsModal = false
+            viewModel.activeSearchFilterQuery != null -> viewModel.returnFromSearchOrRestoreDetail()
         }
     }
 
